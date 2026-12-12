@@ -1,0 +1,130 @@
+# iwls27.genlib
+#
+# Technology-independent library of the IWLS 2027 Programming Contest.
+#
+# =============================================================================
+# THE GENLIB FORMAT IN BRIEF (so that this file is self-contained)
+# =============================================================================
+# A genlib file is a list of combinational cells. Each cell is described by
+# one GATE line followed by its PIN line(s):
+#
+#   GATE <cell-name> <cell-area> <output-name>=<expression>;
+#   PIN <pin-name> <phase> <input-load> <max-load> \
+#       <rise-block-delay> <rise-fanout-delay> <fall-block-delay> <fall-fanout-delay>
+#
+# - <expression> is built from the input names using the operators * (AND),
+#   + (OR), ! (NOT), and parentheses; the constant functions are CONST0 and
+#   CONST1. The terminating semicolon is required.
+# - One PIN line may be given per input, or a single line "PIN *" that applies
+#   to all inputs. Cells with no inputs (constants) have no PIN lines.
+# - <phase> gives the polarity of the output with respect to this pin:
+#   INV (negative unate), NONINV (positive unate), or UNKNOWN (binate).
+# - <input-load> is the capacitive load this pin presents to the gate that
+#   drives it; <max-load> is the maximum load this cell's output may drive.
+# - The delay of a path from a pin to the cell output is computed as:
+#
+#     delay = block-delay + fanout-delay * (sum of the input-loads of all
+#                                           pins driven by the cell output)
+#
+#   with rise and fall computed separately (they are identical in this file).
+# - Lines starting with '#' are comments.
+#
+# =============================================================================
+# THE CONTEST COST MODEL AND ITS ENCODING IN THIS FILE
+# =============================================================================
+# Area is measured in transistors: every input of a gate drives one NMOS and
+# one PMOS transistor, hence area = 2 * (number of inputs); BUF, which is two
+# cascaded inverters, has area 4. The area of a circuit is the sum over gates.
+#
+# Delay is measured in "stacked transistor" units. We only care about the
+# maximum delay of any pin of a gate, and make all pin delays uniform.
+# Accordingly, the intrinsic delay of a cell with k terms whose largest term
+# has x inputs is D = max(x, k): the number of series transistors on the
+# longest chain in the cell's transistor network. (For a few pins of
+# AOI31/AOI32/OAI31/OAI32 this rounds the pin delay up by one unit; under
+# the worst-edge timing used here, all pins of every other cell are equal
+# anyway.) A cell output driving F pins adds
+# (F - 1) units to every path through the cell. Every pin of every cell has
+# input load 1, so F is simply the number of driven pins; each primary
+# output also counts as one driven pin. In summary:
+#
+#     delay(pin -> output) = D + (F - 1)
+#
+# This model is encoded in the genlib fields exactly, with no approximation:
+#     block-delay = D - 1,   fanout-delay = 1,   input-load = 1,
+# so that block + 1 * (sum of driven loads) = (D - 1) + F = D + (F - 1).
+# Max-load is unlimited (999); rise = fall; all delays are integer. Since
+# all pins of a cell are identical, every cell needs only one "PIN *" line.
+#
+# Submissions are mapped netlists that reference these cells by name, in
+# mapped BLIF with .gate lines: a netlist is legal if and only if it is
+# combinational and reads successfully against this file.
+# There are no special-case cost conventions: every cell instance, including
+# every BUF (for example, a primary output repeating a primary input), costs
+# its library area and delay; constants cost 0 as specified below; dangling
+# cells count toward area but do not affect delay. The only asymmetry is at
+# the boundary: primary inputs are free and ideally driven, with unlimited
+# load bearing (no load penalty regardless of their fanout - the standard
+# STA default), while each primary output contributes one unit of load to
+# its driving cell.
+#
+# ABC's "print_stats" for mapped networks has been updated to include the
+# fanout-delay term when the genlib file specifies non-zero fanout delays,
+# as this file does. The area and delay of record are computed with
+# "print_stats" after reading the submission against this file.
+#
+# There are deliberately no dedicated XOR/XNOR/MUX cells: internally, these
+# are two-stage circuits whose inputs are attached to two transistor pairs
+# and would present a double load to their drivers, which cannot be modeled
+# without per-pin input loads that simple genlib-based flows, such as
+# the one of ABC, do not apply. Their
+# canonical implementations from the cells below are:
+#   XOR2(a,b)   = AOI22(a,b,!a,!b) with two INV   12 transistors, worst delay 3
+#   XNOR2(a,b)  = OAI22(a,b,!a,!b) with two INV   12 transistors, worst delay 3
+#   MUXI(s,a,b) = AOI22(s,a,!s,b) with INV on s   10 transistors, delay 3 (s), 2 (a, b)
+#   MUX2(s,a,b) = MUXI with an output INV         12 transistors, delay 4 (s), 3 (a, b)
+# In decomposed form, an XOR input net drives two ordinary pins, so its
+# driver automatically pays two units of load delay - no special rule needed.
+
+# constants -------------------------------------------------------------------
+GATE ZERO    0  O=CONST0;
+GATE ONE     0  O=CONST1;
+
+# inverter and buffer ---------------------------------------------------------
+GATE INV     2  O=!a;                 PIN * INV 1 999 0 1 0 1
+GATE BUF     4  O=a;                  PIN * NONINV 1 999 1 1 1 1
+
+# NAND gates (single AND term; NAND4 is the exception gate) -------------------
+GATE NAND2   4  O=!(a*b);             PIN * INV 1 999 1 1 1 1
+GATE NAND3   6  O=!(a*b*c);           PIN * INV 1 999 2 1 2 1
+GATE NAND4   8  O=!(a*b*c*d);         PIN * INV 1 999 3 1 3 1
+
+# NOR gates (single-input terms; NOR4 is the exception gate) ------------------
+GATE NOR2    4  O=!(a+b);             PIN * INV 1 999 1 1 1 1
+GATE NOR3    6  O=!(a+b+c);           PIN * INV 1 999 2 1 2 1
+GATE NOR4    8  O=!(a+b+c+d);         PIN * INV 1 999 3 1 3 1
+
+# AOI gates: complement of an OR of AND terms ---------------------------------
+# name suffix = term sizes; cell delay D = max(largest term size, number of terms)
+GATE AOI21   6  O=!(a*b+c);           PIN * INV 1 999 1 1 1 1
+GATE AOI22   8  O=!(a*b+c*d);         PIN * INV 1 999 1 1 1 1
+GATE AOI31   8  O=!(a*b*c+d);         PIN * INV 1 999 2 1 2 1
+GATE AOI32  10  O=!(a*b*c+d*e);       PIN * INV 1 999 2 1 2 1
+GATE AOI33  12  O=!(a*b*c+d*e*f);     PIN * INV 1 999 2 1 2 1
+GATE AOI211  8  O=!(a*b+c+d);         PIN * INV 1 999 2 1 2 1
+GATE AOI221 10  O=!(a*b+c*d+e);       PIN * INV 1 999 2 1 2 1
+GATE AOI222 12  O=!(a*b+c*d+e*f);     PIN * INV 1 999 2 1 2 1
+GATE AOI311 10  O=!(a*b*c+d+e);       PIN * INV 1 999 2 1 2 1
+GATE AOI321 12  O=!(a*b*c+d*e+f);     PIN * INV 1 999 2 1 2 1
+
+# OAI gates: complement of an AND of OR terms (duals of the AOI gates) --------
+GATE OAI21   6  O=!((a+b)*c);         PIN * INV 1 999 1 1 1 1
+GATE OAI22   8  O=!((a+b)*(c+d));     PIN * INV 1 999 1 1 1 1
+GATE OAI31   8  O=!((a+b+c)*d);       PIN * INV 1 999 2 1 2 1
+GATE OAI32  10  O=!((a+b+c)*(d+e));   PIN * INV 1 999 2 1 2 1
+GATE OAI33  12  O=!((a+b+c)*(d+e+f)); PIN * INV 1 999 2 1 2 1
+GATE OAI211  8  O=!((a+b)*c*d);       PIN * INV 1 999 2 1 2 1
+GATE OAI221 10  O=!((a+b)*(c+d)*e);   PIN * INV 1 999 2 1 2 1
+GATE OAI222 12  O=!((a+b)*(c+d)*(e+f)); PIN * INV 1 999 2 1 2 1
+GATE OAI311 10  O=!((a+b+c)*d*e);     PIN * INV 1 999 2 1 2 1
+GATE OAI321 12  O=!((a+b+c)*(d+e)*f); PIN * INV 1 999 2 1 2 1

@@ -210,3 +210,9 @@ Temporary Items
 # Local History for Visual Studio Code
 .history/
 abc.history
+output_blif/
+2026_contest_benchmarks/
+ntu/
+abc
+*.o
+*.a
